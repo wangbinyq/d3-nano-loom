@@ -1,9 +1,10 @@
 """Small host adapter for Loom's amdgpu-hsaco target. No HIP C++ kernels."""
+
 import ctypes as c
 import json
-from pathlib import Path
 import subprocess
 import tempfile
+from pathlib import Path
 
 import numpy as np
 
@@ -30,9 +31,17 @@ class GPU:
         with tempfile.TemporaryDirectory(prefix="d3loom-") as tmp:
             for src in sorted(Path(__file__).with_name("kernels").glob("*.loom")):
                 out = Path(tmp, src.stem + ".hsaco")
-                subprocess.run(["loom-compile", str(src), "--format=amdgpu-hsaco",
-                                "--target=amdgpu:" + TARGET, "--output=" + str(out),
-                                "--artifact-manifest=summary"], check=True)
+                subprocess.run(
+                    [
+                        "loom-compile",
+                        str(src),
+                        "--format=amdgpu-hsaco",
+                        "--target=amdgpu:" + TARGET,
+                        "--output=" + str(out),
+                        "--artifact-manifest=summary",
+                    ],
+                    check=True,
+                )
                 meta = json.loads(Path(str(out) + ".manifest.json").read_text())
                 if meta["targets"][0]["processor"] != TARGET:
                     raise RuntimeError("unexpected target")
@@ -56,10 +65,12 @@ class GPU:
         if status:
             raise RuntimeError(f"HIP {status}: {self.lib.hipGetErrorString(status).decode()}")
 
-    def alloc(self, size):
+    def alloc(self, size, *, clear=False):
         p = PTR()
         self.check(self.lib.hipMalloc(c.byref(p), c.c_size_t(size)))
         self.blocks.append(p)
+        if clear:
+            self.check(self.lib.hipMemset(p, 0, c.c_size_t(size)))
         self.allocated += size
         return p.value
 
@@ -85,7 +96,7 @@ class GPU:
         # Keep all argument storage alive through hipModuleLaunchKernel.
         words = [c.c_uint32(i) for i in args[:n]] + [PTR(p) for p in args[n:]]
         params = (PTR * len(words))(*(c.addressof(w) for w in words))
-        gx, gy, gz = (*grid, *((1,) * (3 - len(grid))))
+        gx, gy, gz = tuple(grid) + (1,) * (3 - len(grid))
         self.check(self.lib.hipModuleLaunchKernel(func, gx, gy, gz, *block, 0, None, params, None))
         self.calls += 1
 

@@ -56,7 +56,16 @@ kernel.def export("rope_query") @rope_query(%rows: index) {
     %coeff = scalar.constant -0.5036904890924475 : f32
     %logf = scalar.mulf %freq, %coeff : f32
     %inv_freq = scalar.expf<afn> %logf : f32
-    %angle = scalar.mulf %t, %inv_freq : f32
+    // Reduce in radians before fast sin/cos. Retain the low bits of
+    // 2*pi to avoid losing phase at the far end of the 8192-token span.
+    %rad = scalar.mulf %t, %inv_freq : f32
+    %recip_tau = scalar.constant 0.15915494309189535 : f32
+    %neg_tau_hi = scalar.constant -6.2831854820251465 : f32
+    %neg_tau_lo = scalar.constant 1.748455600074497e-7 : f32
+    %cycles = scalar.mulf %rad, %recip_tau : f32
+    %whole = scalar.roundevenf %cycles : f32
+    %rem = scalar.fmaf %whole, %neg_tau_hi, %rad : f32
+    %angle = scalar.fmaf %whole, %neg_tau_lo, %rem : f32
     %cos = scalar.cosf<afn> %angle : f32
     %sin = scalar.sinf<afn> %angle : f32
     %cos_part = scalar.mulf %base, %cos : f32
@@ -127,7 +136,16 @@ kernel.def export("rope_key") @rope_key(%rows: index) {
     %coeff = scalar.constant -0.5036904890924475 : f32
     %logf = scalar.mulf %freq, %coeff : f32
     %inv_freq = scalar.expf<afn> %logf : f32
-    %angle = scalar.mulf %t, %inv_freq : f32
+    // Reduce in radians before fast sin/cos. Retain the low bits of
+    // 2*pi to avoid losing phase at the far end of the 8192-token span.
+    %rad = scalar.mulf %t, %inv_freq : f32
+    %recip_tau = scalar.constant 0.15915494309189535 : f32
+    %neg_tau_hi = scalar.constant -6.2831854820251465 : f32
+    %neg_tau_lo = scalar.constant 1.748455600074497e-7 : f32
+    %cycles = scalar.mulf %rad, %recip_tau : f32
+    %whole = scalar.roundevenf %cycles : f32
+    %rem = scalar.fmaf %whole, %neg_tau_hi, %rad : f32
+    %angle = scalar.fmaf %whole, %neg_tau_lo, %rem : f32
     %cos = scalar.cosf<afn> %angle : f32
     %sin = scalar.sinf<afn> %angle : f32
     %cos_part = scalar.mulf %base, %cos : f32

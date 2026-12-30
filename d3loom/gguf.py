@@ -1,11 +1,14 @@
 """GGUF v3 reader for the two hash-verified D3 files, including fused projections."""
+
 import math
 import struct
+
 import numpy as np
 
 
 def directory(path):
     with path.open("rb") as f:
+
         def unpack(fmt):
             return struct.unpack("<" + fmt, f.read(struct.calcsize("<" + fmt)))
 

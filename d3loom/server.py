@@ -1,7 +1,8 @@
 """Local, serialized System One inference on a single AMD GPU."""
+
 import argparse
-from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 from .gpu import TARGET
@@ -39,9 +40,18 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/health":
             return self.send_json(404, {"error": "unknown path"})
         gpu = self.server.service.model.gpu
-        self.send_json(200, {"status": "ok", "model": MODEL, "device": gpu.name,
-                             "target": TARGET, "loom_kernels": len(gpu.kernels),
-                             "launches": gpu.calls, "device_bytes": gpu.allocated})
+        self.send_json(
+            200,
+            {
+                "status": "ok",
+                "model": MODEL,
+                "device": gpu.name,
+                "target": TARGET,
+                "loom_kernels": len(gpu.kernels),
+                "launches": gpu.calls,
+                "device_bytes": gpu.allocated,
+            },
+        )
 
     def do_POST(self):
         if self.path != "/v1/systemone":
@@ -57,7 +67,9 @@ class Handler(BaseHTTPRequestHandler):
             raw = self.rfile.read(size)
             if len(raw) != size:
                 raise ValueError("incomplete request")
-            data = json.loads(raw.decode(), object_pairs_hook=unique, parse_constant=invalid_constant)
+            data = json.loads(
+                raw.decode(), object_pairs_hook=unique, parse_constant=invalid_constant
+            )
             # Reject unpaired surrogates and non-finite exponents before tokenization.
             json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
             result = self.server.service.decide(data)

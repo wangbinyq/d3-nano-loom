@@ -1,5 +1,7 @@
 """One-shot Qwen3.5 hybrid forwards with D3's last-position readout."""
+
 import json
+
 import numpy as np
 
 from . import assets, gguf
@@ -29,8 +31,8 @@ class Model:
         self.logits = g.alloc(255 * 4)
         self.rgb = g.alloc(MAX_PATCHES * 16 * 16 * 3)
         self.pixels = g.alloc(MAX_PATCHES * 16 * 16 * 3 * 4)
-        self.x16 = g.alloc(MAX_TOKENS * 6144 * 2)
-        self.scales = g.alloc(MAX_TOKENS * 2 * 4)
+        self.x16 = g.alloc(MAX_TOKENS * 6144 * 2, clear=True)
+        self.scales = g.alloc(MAX_TOKENS * 2 * 4, clear=True)
         # Matrix tiles round up to 64. Dead rows are never read by attention,
         # the recurrence, residuals, the merger or the readout.
         self.h = g.alloc(MAX_TOKENS * ROW)
@@ -67,14 +69,30 @@ class Model:
         height, width, channels = pixels.shape
         gh, gw = height // 16, width // 16
         t = gh * gw
-        if (height % 32 or width % 32 or channels != 3 or pixels.dtype != np.uint8
-                or not 1 <= t <= MAX_PATCHES or max(height, width) > 16384):
+        if (
+            height % 32
+            or width % 32
+            or channels != 3
+            or pixels.dtype != np.uint8
+            or not 1 <= t <= MAX_PATCHES
+            or max(height, width) > 16384
+        ):
             raise ValueError("invalid image tensor")
         h, x, q, o, f = self.c, self.norm, self.a, self.d, self.b
         g.upload(pixels, self.rgb)
         g.run("v_pixels_0p5_0p5_0p5", (pixels.size // 256,), pixels.size, self.rgb, self.pixels)
-        g.run("v_patch_16_1024_f16_block2_dual_bias", (t,), t, gw, width, self.pixels,
-              w["v.patch_embd.weight"], w["v.patch_embd.weight.1"], w["v.patch_embd.bias"], h)
+        g.run(
+            "v_patch_16_1024_f16_block2_dual_bias",
+            (t,),
+            t,
+            gw,
+            width,
+            self.pixels,
+            w["v.patch_embd.weight"],
+            w["v.patch_embd.weight.1"],
+            w["v.patch_embd.bias"],
+            h,
+        )
         g.run("v_pos_interp_1024_48_block2_ac", (t,), t, gw, gh, w["v.position_embd.weight"], h)
 
         def ln(key):
@@ -91,8 +109,16 @@ class Model:
             linear(t, 1024, 3072, p + "attn_qkv", x, q)
             for offset in (0, 1024):
                 g.run(f"v_rope_qwen_vision_64x16_s3072_o{offset}_block2", (t,), t, gw, q)
-            g.run("v_attn_64x16_s3072_0_1024_2048_full_wmma32", (tiled(t) // 64, 16),
-                  t, gw, q, q, q, o)
+            g.run(
+                "v_attn_64x16_s3072_0_1024_2048_full_wmma32",
+                (tiled(t) // 64, 16),
+                t,
+                gw,
+                q,
+                q,
+                q,
+                o,
+            )
             linear(t, 1024, 1024, p + "attn_out", o, x)
             self.add(t, 1024, h, x)
             ln(p + "ln2")
@@ -116,8 +142,18 @@ class Model:
         g.run("project_codes", (n, 16), n, 16, self.norm, ba + 16 * Q8_ROW, self.alpha)
         g.run("conv", (n, 24), n, self.a, w[p + "ssm_conv1d.weight"], self.b)
         g.run("g_gdn_qk_norm", (n,), n, self.b, self.inv)
-        g.run("g_gdn_recurrence_pf", (16, 8), n, self.b, self.inv, self.alpha, self.beta,
-              w[p + "ssm_a"], w[p + "ssm_dt.bias"], self.d)
+        g.run(
+            "g_gdn_recurrence_pf",
+            (16, 8),
+            n,
+            self.b,
+            self.inv,
+            self.alpha,
+            self.beta,
+            w[p + "ssm_a"],
+            w[p + "ssm_dt.bias"],
+            self.d,
+        )
         g.run("g_gdn_norm_gate", (n, 2), n, self.d, w[p + "ssm_norm.weight"], self.c, self.e)
         return w[p + "ssm_out.weight"]
 
@@ -126,7 +162,16 @@ class Model:
         self.matmul(n, 2048, 4096, w[p + "attn_q.weight"], self.a)
         self.matmul(n, 2048, 512, w[p + "attn_k.weight"], self.b)
         self.matmul(n, 2048, 512, w[p + "attn_v.weight"], self.d)
-        g.run("rope_query", (n, 8), n, self.a, w[p + "attn_q_norm.weight"], self.pos, self.c, self.norm)
+        g.run(
+            "rope_query",
+            (n, 8),
+            n,
+            self.a,
+            w[p + "attn_q_norm.weight"],
+            self.pos,
+            self.c,
+            self.norm,
+        )
         g.run("rope_key", (n, 2), n, self.b, w[p + "attn_k_norm.weight"], self.pos, self.a)
         g.run("d3_full_attention", (n, 8), n, self.c, self.a, self.d, self.norm, self.e)
         return w[p + "attn_output.weight"]
@@ -136,7 +181,12 @@ class Model:
         n = len(ids)
         if not 1 <= n <= MAX_TOKENS or not 1 <= count <= 255:
             raise ValueError("invalid token or option count")
-        if positions.shape != (n, 3) or positions.dtype != np.int32 or min(ids) < 0 or max(ids) >= 248320:
+        if (
+            positions.shape != (n, 3)
+            or positions.dtype != np.int32
+            or min(ids) < 0
+            or max(ids) >= 248320
+        ):
             raise ValueError("invalid input tensors")
         g.upload(np.asarray(ids, np.int32), self.ids)
         g.upload(positions, self.pos)
