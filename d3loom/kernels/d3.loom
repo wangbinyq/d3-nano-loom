@@ -1,0 +1,180 @@
+// D3 Nano, GGUF Q8_0 text path. Each dispatch sees one complete prompt.
+// The 2048-wide rows hold 64 consecutive GGML blocks of (f16, 32 x i8).
+target.decl @device
+amdgpu.target<gfx11-generic> @rdna3
+
+func.def inline @unpack(%w: buffer, %row: index, %block: index) -> (vector<32xf32>) {
+  %stride = index.constant 2176 : offset
+  %size = index.constant 34 : offset
+  %two = index.constant 2 : offset
+  %r = index.scale %row, %stride : index, offset -> offset
+  %b = index.scale %block, %size : index, offset -> offset
+  %start = index.add %r, %b : offset
+  %data = index.add %start, %two : offset
+  %scale = buffer.view %w[%start] : buffer -> view<1xf16>
+  %codes = buffer.view %w[%data] : buffer -> view<32xi8>
+  %h = view.load %scale[0] : view<1xf16> -> f16
+  %f = scalar.extf %h : f16 to f32
+  %v = vector.load %codes[0] : view<32xi8> -> vector<32xi8>
+  %x = vector.sitofp %v : vector<32xi8> to vector<32xf32>
+  %fv = vector.splat %f : vector<32xf32>
+  %result = vector.mulf %x, %fv : vector<32xf32>
+  func.return %result : vector<32xf32>
+}
+
+kernel.def export("embed") @embed(%rows: index) {
+  %one = index.constant 1 : index
+  %threads = index.constant 64 : index
+  kernel.launch.config workgroups(%rows, %one, %one) workgroup_size(%threads, %one, %one) : index
+} launch(%n: index, %ids: buffer, %table: buffer, %out: buffer) {
+  %rows = index.assume %n [range(%n, 1, 8192)] : index
+  %gid = kernel.workgroup.id<x> : index
+  %lid = kernel.workitem.id<x> : index
+  %r = index.assume %gid [lt(%gid, %rows)] : index
+  %b = index.assume %lid [range(%lid, 0, 63)] : index
+  %z = index.constant 0 : offset
+  %i = index.constant 0 : index
+  %t = buffer.view %ids[%z] : buffer -> view<[%rows]xi32>
+  %y = buffer.view %out[%z] : buffer -> view<[%rows]x64x32xf32>
+  %raw = view.load %t[%r] : view<[%rows]xi32> -> i32
+  %id = scalar.assume %raw [range(%raw, 0, 248319)] : i32
+  %row = index.cast %id : i32 to index
+  %v = func.call @unpack(%table, %row, %b) : (buffer, index, index) -> (vector<32xf32>)
+  vector.store %v, %y[%r, %b, %i] : vector<32xf32>, view<[%rows]x64x32xf32>
+  kernel.return
+}
+
+// Used for the FP32 beta and alpha projections and the last-position
+// D3 readout. The latter has one packed Q8_0 row per answer code.
+kernel.def export("project_codes") @project_codes(%rows: index, %cols: index) {
+  %one = index.constant 1 : index
+  %threads = index.constant 64 : index
+  kernel.launch.config workgroups(%rows, %cols, %one) workgroup_size(%threads, %one, %one) : index
+} launch(%n: index, %m: index, %x: buffer, %w: buffer, %out: buffer) {
+  %rows = index.assume %n [range(%n, 1, 8192)] : index
+  %cols = index.assume %m [range(%m, 1, 255)] : index
+  %gx = kernel.workgroup.id<x> : index
+  %gy = kernel.workgroup.id<y> : index
+  %lid = kernel.workitem.id<x> : index
+  %r = index.assume %gx [lt(%gx, %rows)] : index
+  %c = index.assume %gy [lt(%gy, %cols)] : index
+  %b = index.assume %lid [range(%lid, 0, 63)] : index
+  %z = index.constant 0 : offset
+  %i = index.constant 0 : index
+  %f = scalar.constant 0.0 : f32
+  %in = buffer.view %x[%z] : buffer -> view<[%rows]x64x32xf32>
+  %y = buffer.view %out[%z] : buffer -> view<[%rows]x[%cols]xf32>
+  %a = vector.load %in[%r, %b, %i] : view<[%rows]x64x32xf32> -> vector<32xf32>
+  %v = func.call @unpack(%w, %c, %b) : (buffer, index, index) -> (vector<32xf32>)
+  %dot = vector.dotf<reassoc|contract> %a, %v, %f : vector<32xf32>, vector<32xf32>, f32
+  %sum = kernel.workgroup.reduce<addf> %dot : f32
+  %leader = index.cmp eq, %b, %i : index
+  scf.if %leader {
+    view.store %sum, %y[%r, %c] : f32, view<[%rows]x[%cols]xf32>
+  }
+  kernel.return
+}
+
+kernel.def export("rms") @rms(%rows: index) {
+  %one = index.constant 1 : index
+  %threads = index.constant 256 : index
+  kernel.launch.config workgroups(%rows, %one, %one) workgroup_size(%threads, %one, %one) : index
+} launch(%n: index, %x: buffer, %w: buffer, %out: buffer) {
+  %rows = index.assume %n [range(%n, 1, 8192)] : index
+  %gx = kernel.workgroup.id<x> : index
+  %lid = kernel.workitem.id<x> : index
+  %r = index.assume %gx [lt(%gx, %rows)] : index
+  %b = index.assume %lid [range(%lid, 0, 255)] : index
+  %z = index.constant 0 : offset
+  %i = index.constant 0 : index
+  %f = scalar.constant 0.0 : f32
+  %eps = scalar.constant 1.0e-6 : f32
+  %scale = scalar.constant 0.00048828125 : f32
+  %in = buffer.view %x[%z] : buffer -> view<[%rows]x256x8xf32>
+  %wt = buffer.view %w[%z] : buffer -> view<256x8xf32>
+  %y = buffer.view %out[%z] : buffer -> view<[%rows]x256x8xf32>
+  %a = vector.load %in[%r, %b, %i] : view<[%rows]x256x8xf32> -> vector<8xf32>
+  %v = vector.load %wt[%b, %i] : view<256x8xf32> -> vector<8xf32>
+  %dot = vector.dotf<reassoc|contract> %a, %a, %f : vector<8xf32>, vector<8xf32>, f32
+  %sum = kernel.workgroup.reduce<addf> %dot : f32
+  %mean = scalar.fmaf %sum, %scale, %eps : f32
+  %inv = scalar.rsqrtf %mean : f32
+  %ivs = vector.splat %inv : vector<8xf32>
+  %unit = vector.mulf %a, %ivs : vector<8xf32>
+  %res = vector.mulf %unit, %v : vector<8xf32>
+  vector.store %res, %y[%r, %b, %i] : vector<8xf32>, view<[%rows]x256x8xf32>
+  kernel.return
+}
+
+// Depthwise, left zero-padded convolution. Despite the bidirectional
+// attention mask on every fourth layer, the recurrent path stays causal.
+kernel.def export("conv") @conv(%rows: index) {
+  %one = index.constant 1 : index
+  %tiles = index.constant 24 : index
+  %threads = index.constant 256 : index
+  kernel.launch.config workgroups(%rows, %tiles, %one) workgroup_size(%threads, %one, %one) : index
+} launch(%n: index, %x: buffer, %w: buffer, %out: buffer) {
+  %rows = index.assume %n [range(%n, 1, 8192)] : index
+  %gx = kernel.workgroup.id<x> : index
+  %gy = kernel.workgroup.id<y> : index
+  %lid = kernel.workitem.id<x> : index
+  %tile = index.constant 256 : index
+  %col = index.madd %gy, %tile, %lid : index
+  %r = index.assume %gx [lt(%gx, %rows)] : index
+  %c = index.assume %col [range(%col, 0, 6143)] : index
+  %z = index.constant 0 : offset
+  %i = index.constant 0 : index
+  %one = index.constant 1 : index
+  %three = index.constant 3 : index
+  %four = index.constant 4 : index
+  %f = scalar.constant 0.0 : f32
+  %in = buffer.view %x[%z] : buffer -> view<[%rows]x6144xf32>
+  %wt = buffer.view %w[%z] : buffer -> view<6144x4xf32>
+  %y = buffer.view %out[%z] : buffer -> view<[%rows]x6144xf32>
+  %sum = scf.for %j = [%i to %four step %one](%acc = %f : f32) -> (f32) {
+    %k = index.assume %j [range(%j, 0, 3)] : index
+    %lag = index.sub %three, %k : index
+    %live = index.cmp uge, %r, %lag : index
+    %val = scf.if %live -> (f32) {
+      %t = index.sub %r, %lag : index
+      %s = index.assume %t [lt(%t, %rows)] : index
+      %a = view.load %in[%s, %c] : view<[%rows]x6144xf32> -> f32
+      %v = view.load %wt[%c, %k] : view<6144x4xf32> -> f32
+      %next = scalar.fmaf %a, %v, %acc : f32
+      scf.yield %next : f32
+    } else {
+      scf.yield %acc : f32
+    }
+    scf.yield %val : f32
+  }
+  %sig = scalar.logisticf<afn> %sum : f32
+  %res = scalar.mulf %sum, %sig : f32
+  view.store %res, %y[%r, %c] : f32, view<[%rows]x6144xf32>
+  kernel.return
+}
+
+kernel.def export("swiglu") @swiglu(%rows: index) {
+  %one = index.constant 1 : index
+  %tiles = index.constant 24 : index
+  %threads = index.constant 256 : index
+  kernel.launch.config workgroups(%rows, %tiles, %one) workgroup_size(%threads, %one, %one) : index
+} launch(%n: index, %gate: buffer, %up: buffer) {
+  %rows = index.assume %n [range(%n, 1, 8192)] : index
+  %gx = kernel.workgroup.id<x> : index
+  %gy = kernel.workgroup.id<y> : index
+  %lid = kernel.workitem.id<x> : index
+  %tile = index.constant 256 : index
+  %col = index.madd %gy, %tile, %lid : index
+  %r = index.assume %gx [lt(%gx, %rows)] : index
+  %c = index.assume %col [range(%col, 0, 6143)] : index
+  %z = index.constant 0 : offset
+  %g = buffer.view %gate[%z] : buffer -> view<[%rows]x6144xf32>
+  %u = buffer.view %up[%z] : buffer -> view<[%rows]x6144xf32>
+  %a = view.load %g[%r, %c] : view<[%rows]x6144xf32> -> f32
+  %v = view.load %u[%r, %c] : view<[%rows]x6144xf32> -> f32
+  %sig = scalar.logisticf<afn> %a : f32
+  %silu = scalar.mulf %a, %sig : f32
+  %res = scalar.mulf %silu, %v : f32
+  view.store %res, %u[%r, %c] : f32, view<[%rows]x6144xf32>
+  kernel.return
+}

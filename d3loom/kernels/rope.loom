@@ -1,0 +1,144 @@
+// RMSNorm and interleaved multimodal RoPE, 32 pairs out of 256 channels.
+// Pair j uses row (j % 3 == 1), column (j % 3 == 2), or temporal position.
+// Each input Q head is immediately followed by its own unrotated gate.
+target.decl @device
+amdgpu.target<gfx11-generic> @rdna3
+
+kernel.def export("rope_query") @rope_query(%rows: index) {
+  %one = index.constant 1 : index
+  %heads = index.constant 8 : index
+  %threads = index.constant 256 : index
+  kernel.launch.config workgroups(%rows, %heads, %one) workgroup_size(%threads, %one, %one) : index
+} launch(%n: index, %x: buffer, %w: buffer, %pos: buffer, %out: buffer, %gate: buffer) {
+  %rows = index.assume %n [range(%n, 1, 8192)] : index
+  %gx = kernel.workgroup.id<x> : index
+  %gy = kernel.workgroup.id<y> : index
+  %lid = kernel.workitem.id<x> : index
+  %r = index.assume %gx [lt(%gx, %rows)] : index
+  %h = index.assume %gy [range(%gy, 0, 7)] : index
+  %d = index.assume %lid [range(%lid, 0, 255)] : index
+  %z = index.constant 0 : offset
+  %i = index.constant 0 : index
+  %three = index.constant 3 : index
+  %half = index.constant 32 : index
+  %width = index.constant 64 : index
+  %in = buffer.view %x[%z] : buffer -> view<[%rows]x8x2x256xf32>
+  %wt = buffer.view %w[%z] : buffer -> view<256xf32>
+  %p = buffer.view %pos[%z] : buffer -> view<[%rows]x3xi32>
+  %y = buffer.view %out[%z] : buffer -> view<[%rows]x8x256xf32>
+  %a = view.load %in[%r, %h, 0, %d] : view<[%rows]x8x2x256xf32> -> f32
+  %v = view.load %wt[%d] : view<256xf32> -> f32
+  %square = scalar.mulf %a, %a : f32
+  %sum = kernel.workgroup.reduce<addf> %square : f32
+  %scale = scalar.constant 0.00390625 : f32
+  %eps = scalar.constant 1.0e-6 : f32
+  %mean = scalar.fmaf %sum, %scale, %eps : f32
+  %inv = scalar.rsqrtf %mean : f32
+  %norm = scalar.mulf %a, %inv : f32
+  %base = scalar.mulf %norm, %v : f32
+  %rotated = index.cmp ult, %d, %width : index
+  %res = scf.if %rotated -> (f32) {
+    %first = index.cmp ult, %d, %half : index
+    %j = index.rem %d, %half : index
+    %other = index.add %j, %half : index
+    %pair = scf.select %first, %other, %j : index
+    %col = index.assume %pair [range(%pair, 0, 63)] : index
+    %a2 = view.load %in[%r, %h, 0, %col] : view<[%rows]x8x2x256xf32> -> f32
+    %v2 = view.load %wt[%col] : view<256xf32> -> f32
+    %n2 = scalar.mulf %a2, %inv : f32
+    %b2 = scalar.mulf %n2, %v2 : f32
+    %axis_raw = index.rem %j, %three : index
+    %axis = index.assume %axis_raw [range(%axis_raw, 0, 2)] : index
+    %idx = view.load %p[%r, %axis] : view<[%rows]x3xi32> -> i32
+    %t = scalar.sitofp %idx : i32 to f32
+    %j32 = index.cast %j : index to i32
+    %freq = scalar.sitofp %j32 : i32 to f32
+    %coeff = scalar.constant -0.5036904890924475 : f32
+    %logf = scalar.mulf %freq, %coeff : f32
+    %inv_freq = scalar.expf<afn> %logf : f32
+    %angle = scalar.mulf %t, %inv_freq : f32
+    %cos = scalar.cosf<afn> %angle : f32
+    %sin = scalar.sinf<afn> %angle : f32
+    %cos_part = scalar.mulf %base, %cos : f32
+    %sin_part = scalar.mulf %b2, %sin : f32
+    %lo = scalar.subf %cos_part, %sin_part : f32
+    %hi = scalar.addf %cos_part, %sin_part : f32
+    %result = scf.select %first, %lo, %hi : f32
+    scf.yield %result : f32
+  } else {
+    scf.yield %base : f32
+  }
+  view.store %res, %y[%r, %h, %d] : f32, view<[%rows]x8x256xf32>
+  %g = buffer.view %gate[%z] : buffer -> view<[%rows]x8x256xf32>
+  %raw = view.load %in[%r, %h, 1, %d] : view<[%rows]x8x2x256xf32> -> f32
+  view.store %raw, %g[%r, %h, %d] : f32, view<[%rows]x8x256xf32>
+  kernel.return
+}
+
+kernel.def export("rope_key") @rope_key(%rows: index) {
+  %one = index.constant 1 : index
+  %heads = index.constant 2 : index
+  %threads = index.constant 256 : index
+  kernel.launch.config workgroups(%rows, %heads, %one) workgroup_size(%threads, %one, %one) : index
+} launch(%n: index, %x: buffer, %w: buffer, %pos: buffer, %out: buffer) {
+  %rows = index.assume %n [range(%n, 1, 8192)] : index
+  %gx = kernel.workgroup.id<x> : index
+  %gy = kernel.workgroup.id<y> : index
+  %lid = kernel.workitem.id<x> : index
+  %r = index.assume %gx [lt(%gx, %rows)] : index
+  %h = index.assume %gy [range(%gy, 0, 1)] : index
+  %d = index.assume %lid [range(%lid, 0, 255)] : index
+  %z = index.constant 0 : offset
+  %i = index.constant 0 : index
+  %three = index.constant 3 : index
+  %half = index.constant 32 : index
+  %width = index.constant 64 : index
+  %in = buffer.view %x[%z] : buffer -> view<[%rows]x2x1x256xf32>
+  %wt = buffer.view %w[%z] : buffer -> view<256xf32>
+  %p = buffer.view %pos[%z] : buffer -> view<[%rows]x3xi32>
+  %y = buffer.view %out[%z] : buffer -> view<[%rows]x2x256xf32>
+  %a = view.load %in[%r, %h, 0, %d] : view<[%rows]x2x1x256xf32> -> f32
+  %v = view.load %wt[%d] : view<256xf32> -> f32
+  %square = scalar.mulf %a, %a : f32
+  %sum = kernel.workgroup.reduce<addf> %square : f32
+  %scale = scalar.constant 0.00390625 : f32
+  %eps = scalar.constant 1.0e-6 : f32
+  %mean = scalar.fmaf %sum, %scale, %eps : f32
+  %inv = scalar.rsqrtf %mean : f32
+  %norm = scalar.mulf %a, %inv : f32
+  %base = scalar.mulf %norm, %v : f32
+  %rotated = index.cmp ult, %d, %width : index
+  %res = scf.if %rotated -> (f32) {
+    %first = index.cmp ult, %d, %half : index
+    %j = index.rem %d, %half : index
+    %other = index.add %j, %half : index
+    %pair = scf.select %first, %other, %j : index
+    %col = index.assume %pair [range(%pair, 0, 63)] : index
+    %a2 = view.load %in[%r, %h, 0, %col] : view<[%rows]x2x1x256xf32> -> f32
+    %v2 = view.load %wt[%col] : view<256xf32> -> f32
+    %n2 = scalar.mulf %a2, %inv : f32
+    %b2 = scalar.mulf %n2, %v2 : f32
+    %axis_raw = index.rem %j, %three : index
+    %axis = index.assume %axis_raw [range(%axis_raw, 0, 2)] : index
+    %idx = view.load %p[%r, %axis] : view<[%rows]x3xi32> -> i32
+    %t = scalar.sitofp %idx : i32 to f32
+    %j32 = index.cast %j : index to i32
+    %freq = scalar.sitofp %j32 : i32 to f32
+    %coeff = scalar.constant -0.5036904890924475 : f32
+    %logf = scalar.mulf %freq, %coeff : f32
+    %inv_freq = scalar.expf<afn> %logf : f32
+    %angle = scalar.mulf %t, %inv_freq : f32
+    %cos = scalar.cosf<afn> %angle : f32
+    %sin = scalar.sinf<afn> %angle : f32
+    %cos_part = scalar.mulf %base, %cos : f32
+    %sin_part = scalar.mulf %b2, %sin : f32
+    %lo = scalar.subf %cos_part, %sin_part : f32
+    %hi = scalar.addf %cos_part, %sin_part : f32
+    %result = scf.select %first, %lo, %hi : f32
+    scf.yield %result : f32
+  } else {
+    scf.yield %base : f32
+  }
+  view.store %res, %y[%r, %h, %d] : f32, view<[%rows]x2x256xf32>
+  kernel.return
+}

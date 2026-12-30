@@ -1,0 +1,4 @@
+hrx-loom==0.3.0
+numpy==2.5.5
+Pillow==13.0.0
+tokenizers==0.23.3

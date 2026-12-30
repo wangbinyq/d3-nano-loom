@@ -1,0 +1,161 @@
+// D3 Nano Loom. Adapted from aegisofpaean, online attention, Apache-2.0 (see NOTICE).
+target.decl @device
+amdgpu.target<gfx11-generic> @rdna3
+
+kernel.def target(@rdna3) export("d3_full_attention") @d3_full_attention(%tokens: index) {
+  %c1 = index.constant 1 : index
+  %cqh = index.constant 8 : index
+  %c32 = index.constant 32 : index
+  kernel.launch.config workgroups(%tokens, %cqh, %c1) workgroup_size(%c32, %c1, %c1) : index
+} launch(%tokens_arg: index, %q: buffer, %key: buffer, %value: buffer, %gate: buffer, %out: buffer) {
+  %tokens = index.assume %tokens_arg [range(%tokens_arg, 1, 8192)] : index
+  %q_tok_id = kernel.workgroup.id<x> : index
+  %q_tok = index.assume %q_tok_id [lt(%q_tok_id, %tokens)] : index
+  %qh_id = kernel.workgroup.id<y> : index
+  %qh = index.assume %qh_id [range(%qh_id, 0, 7)] : index
+  %lane_id = kernel.workitem.id<x> : index
+  %lane = index.assume %lane_id [range(%lane_id, 0, 31)] : index
+  %zero = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c4 = index.constant 4 : index
+  %zero_f = scalar.constant 0.0 : f32
+  %one_f = scalar.constant 1.0 : f32
+  %neg_inf = scalar.constant -1.0e30 : f32
+  %scale = scalar.constant 0.0625 : f32
+  %out_view = buffer.view %out[%zero] : buffer -> view<[%tokens]x8x256xf32>
+  %kvh_v = index.div %qh, %c4 : index
+  %kvh = index.assume %kvh_v [range(%kvh_v, 0, 1)] : index
+  %q_view = buffer.view %q[%zero] : buffer -> view<[%tokens]x8x256xf32>
+  %k_view = buffer.view %key[%zero] : buffer -> view<[%tokens]x2x256xf32>
+  %v_view = buffer.view %value[%zero] : buffer -> view<[%tokens]x2x256xf32>
+  %gate_view = buffer.view %gate[%zero] : buffer -> view<[%tokens]x8x256xf32>
+  %dc_0 = index.constant 0 : index
+  %d_0_v = index.add %lane, %dc_0 : index
+  %d_0 = index.assume %d_0_v [range(%d_0_v, 0, 255)] : index
+  %q_0 = view.load %q_view[%q_tok, %qh, %d_0] : view<[%tokens]x8x256xf32> -> f32
+  %dc_1 = index.constant 32 : index
+  %d_1_v = index.add %lane, %dc_1 : index
+  %d_1 = index.assume %d_1_v [range(%d_1_v, 0, 255)] : index
+  %q_1 = view.load %q_view[%q_tok, %qh, %d_1] : view<[%tokens]x8x256xf32> -> f32
+  %dc_2 = index.constant 64 : index
+  %d_2_v = index.add %lane, %dc_2 : index
+  %d_2 = index.assume %d_2_v [range(%d_2_v, 0, 255)] : index
+  %q_2 = view.load %q_view[%q_tok, %qh, %d_2] : view<[%tokens]x8x256xf32> -> f32
+  %dc_3 = index.constant 96 : index
+  %d_3_v = index.add %lane, %dc_3 : index
+  %d_3 = index.assume %d_3_v [range(%d_3_v, 0, 255)] : index
+  %q_3 = view.load %q_view[%q_tok, %qh, %d_3] : view<[%tokens]x8x256xf32> -> f32
+  %dc_4 = index.constant 128 : index
+  %d_4_v = index.add %lane, %dc_4 : index
+  %d_4 = index.assume %d_4_v [range(%d_4_v, 0, 255)] : index
+  %q_4 = view.load %q_view[%q_tok, %qh, %d_4] : view<[%tokens]x8x256xf32> -> f32
+  %dc_5 = index.constant 160 : index
+  %d_5_v = index.add %lane, %dc_5 : index
+  %d_5 = index.assume %d_5_v [range(%d_5_v, 0, 255)] : index
+  %q_5 = view.load %q_view[%q_tok, %qh, %d_5] : view<[%tokens]x8x256xf32> -> f32
+  %dc_6 = index.constant 192 : index
+  %d_6_v = index.add %lane, %dc_6 : index
+  %d_6 = index.assume %d_6_v [range(%d_6_v, 0, 255)] : index
+  %q_6 = view.load %q_view[%q_tok, %qh, %d_6] : view<[%tokens]x8x256xf32> -> f32
+  %dc_7 = index.constant 224 : index
+  %d_7_v = index.add %lane, %dc_7 : index
+  %d_7 = index.assume %d_7_v [range(%d_7_v, 0, 255)] : index
+  %q_7 = view.load %q_view[%q_tok, %qh, %d_7] : view<[%tokens]x8x256xf32> -> f32
+  // D3 sees every live K/V, including positions after this query.
+  %fm, %fl, %fo_0, %fo_1, %fo_2, %fo_3, %fo_4, %fo_5, %fo_6, %fo_7 = scf.for %k = [%c0 to %tokens step %c1](%m = %neg_inf : f32, %l = %zero_f : f32, %o_0 = %zero_f : f32, %o_1 = %zero_f : f32, %o_2 = %zero_f : f32, %o_3 = %zero_f : f32, %o_4 = %zero_f : f32, %o_5 = %zero_f : f32, %o_6 = %zero_f : f32, %o_7 = %zero_f : f32) -> (f32, f32, f32, f32, f32, f32, f32, f32, f32, f32) {
+    %bk = index.assume %k [lt(%k, %tokens)] : index
+    %kf_0 = view.load %k_view[%bk, %kvh, %d_0] : view<[%tokens]x2x256xf32> -> f32
+    %dp_0 = scalar.fmaf %q_0, %kf_0, %zero_f : f32
+    %kf_1 = view.load %k_view[%bk, %kvh, %d_1] : view<[%tokens]x2x256xf32> -> f32
+    %dp_1 = scalar.fmaf %q_1, %kf_1, %dp_0 : f32
+    %kf_2 = view.load %k_view[%bk, %kvh, %d_2] : view<[%tokens]x2x256xf32> -> f32
+    %dp_2 = scalar.fmaf %q_2, %kf_2, %dp_1 : f32
+    %kf_3 = view.load %k_view[%bk, %kvh, %d_3] : view<[%tokens]x2x256xf32> -> f32
+    %dp_3 = scalar.fmaf %q_3, %kf_3, %dp_2 : f32
+    %kf_4 = view.load %k_view[%bk, %kvh, %d_4] : view<[%tokens]x2x256xf32> -> f32
+    %dp_4 = scalar.fmaf %q_4, %kf_4, %dp_3 : f32
+    %kf_5 = view.load %k_view[%bk, %kvh, %d_5] : view<[%tokens]x2x256xf32> -> f32
+    %dp_5 = scalar.fmaf %q_5, %kf_5, %dp_4 : f32
+    %kf_6 = view.load %k_view[%bk, %kvh, %d_6] : view<[%tokens]x2x256xf32> -> f32
+    %dp_6 = scalar.fmaf %q_6, %kf_6, %dp_5 : f32
+    %kf_7 = view.load %k_view[%bk, %kvh, %d_7] : view<[%tokens]x2x256xf32> -> f32
+    %dp_7 = scalar.fmaf %q_7, %kf_7, %dp_6 : f32
+    %dot = kernel.subgroup.reduce<addf> %dp_7 : f32
+    %s = scalar.mulf %dot, %scale : f32
+    %m_new = scalar.maxnumf %m, %s : f32
+    %dm = scalar.subf %m, %m_new : f32
+    %alpha = scalar.expf<afn> %dm : f32
+    %ds = scalar.subf %s, %m_new : f32
+    %p = scalar.expf<afn> %ds : f32
+    %ls = scalar.mulf %l, %alpha : f32
+    %l_new = scalar.addf %ls, %p : f32
+    %vf_0 = view.load %v_view[%bk, %kvh, %d_0] : view<[%tokens]x2x256xf32> -> f32
+    %os_0 = scalar.mulf %o_0, %alpha : f32
+    %no_0 = scalar.fmaf %p, %vf_0, %os_0 : f32
+    %vf_1 = view.load %v_view[%bk, %kvh, %d_1] : view<[%tokens]x2x256xf32> -> f32
+    %os_1 = scalar.mulf %o_1, %alpha : f32
+    %no_1 = scalar.fmaf %p, %vf_1, %os_1 : f32
+    %vf_2 = view.load %v_view[%bk, %kvh, %d_2] : view<[%tokens]x2x256xf32> -> f32
+    %os_2 = scalar.mulf %o_2, %alpha : f32
+    %no_2 = scalar.fmaf %p, %vf_2, %os_2 : f32
+    %vf_3 = view.load %v_view[%bk, %kvh, %d_3] : view<[%tokens]x2x256xf32> -> f32
+    %os_3 = scalar.mulf %o_3, %alpha : f32
+    %no_3 = scalar.fmaf %p, %vf_3, %os_3 : f32
+    %vf_4 = view.load %v_view[%bk, %kvh, %d_4] : view<[%tokens]x2x256xf32> -> f32
+    %os_4 = scalar.mulf %o_4, %alpha : f32
+    %no_4 = scalar.fmaf %p, %vf_4, %os_4 : f32
+    %vf_5 = view.load %v_view[%bk, %kvh, %d_5] : view<[%tokens]x2x256xf32> -> f32
+    %os_5 = scalar.mulf %o_5, %alpha : f32
+    %no_5 = scalar.fmaf %p, %vf_5, %os_5 : f32
+    %vf_6 = view.load %v_view[%bk, %kvh, %d_6] : view<[%tokens]x2x256xf32> -> f32
+    %os_6 = scalar.mulf %o_6, %alpha : f32
+    %no_6 = scalar.fmaf %p, %vf_6, %os_6 : f32
+    %vf_7 = view.load %v_view[%bk, %kvh, %d_7] : view<[%tokens]x2x256xf32> -> f32
+    %os_7 = scalar.mulf %o_7, %alpha : f32
+    %no_7 = scalar.fmaf %p, %vf_7, %os_7 : f32
+    scf.yield %m_new, %l_new, %no_0, %no_1, %no_2, %no_3, %no_4, %no_5, %no_6, %no_7 : f32, f32, f32, f32, f32, f32, f32, f32, f32, f32
+  }
+  %inv_l = scalar.divf %one_f, %fl : f32
+  %gn_0 = view.load %gate_view[%q_tok, %qh, %d_0] : view<[%tokens]x8x256xf32> -> f32
+  %gs_0 = scalar.logisticf<afn> %gn_0 : f32
+  %rn_0 = scalar.mulf %fo_0, %inv_l : f32
+  %rr_0 = scalar.mulf %rn_0, %gs_0 : f32
+  view.store %rr_0, %out_view[%q_tok, %qh, %d_0] : f32, view<[%tokens]x8x256xf32>
+  %gn_1 = view.load %gate_view[%q_tok, %qh, %d_1] : view<[%tokens]x8x256xf32> -> f32
+  %gs_1 = scalar.logisticf<afn> %gn_1 : f32
+  %rn_1 = scalar.mulf %fo_1, %inv_l : f32
+  %rr_1 = scalar.mulf %rn_1, %gs_1 : f32
+  view.store %rr_1, %out_view[%q_tok, %qh, %d_1] : f32, view<[%tokens]x8x256xf32>
+  %gn_2 = view.load %gate_view[%q_tok, %qh, %d_2] : view<[%tokens]x8x256xf32> -> f32
+  %gs_2 = scalar.logisticf<afn> %gn_2 : f32
+  %rn_2 = scalar.mulf %fo_2, %inv_l : f32
+  %rr_2 = scalar.mulf %rn_2, %gs_2 : f32
+  view.store %rr_2, %out_view[%q_tok, %qh, %d_2] : f32, view<[%tokens]x8x256xf32>
+  %gn_3 = view.load %gate_view[%q_tok, %qh, %d_3] : view<[%tokens]x8x256xf32> -> f32
+  %gs_3 = scalar.logisticf<afn> %gn_3 : f32
+  %rn_3 = scalar.mulf %fo_3, %inv_l : f32
+  %rr_3 = scalar.mulf %rn_3, %gs_3 : f32
+  view.store %rr_3, %out_view[%q_tok, %qh, %d_3] : f32, view<[%tokens]x8x256xf32>
+  %gn_4 = view.load %gate_view[%q_tok, %qh, %d_4] : view<[%tokens]x8x256xf32> -> f32
+  %gs_4 = scalar.logisticf<afn> %gn_4 : f32
+  %rn_4 = scalar.mulf %fo_4, %inv_l : f32
+  %rr_4 = scalar.mulf %rn_4, %gs_4 : f32
+  view.store %rr_4, %out_view[%q_tok, %qh, %d_4] : f32, view<[%tokens]x8x256xf32>
+  %gn_5 = view.load %gate_view[%q_tok, %qh, %d_5] : view<[%tokens]x8x256xf32> -> f32
+  %gs_5 = scalar.logisticf<afn> %gn_5 : f32
+  %rn_5 = scalar.mulf %fo_5, %inv_l : f32
+  %rr_5 = scalar.mulf %rn_5, %gs_5 : f32
+  view.store %rr_5, %out_view[%q_tok, %qh, %d_5] : f32, view<[%tokens]x8x256xf32>
+  %gn_6 = view.load %gate_view[%q_tok, %qh, %d_6] : view<[%tokens]x8x256xf32> -> f32
+  %gs_6 = scalar.logisticf<afn> %gn_6 : f32
+  %rn_6 = scalar.mulf %fo_6, %inv_l : f32
+  %rr_6 = scalar.mulf %rn_6, %gs_6 : f32
+  view.store %rr_6, %out_view[%q_tok, %qh, %d_6] : f32, view<[%tokens]x8x256xf32>
+  %gn_7 = view.load %gate_view[%q_tok, %qh, %d_7] : view<[%tokens]x8x256xf32> -> f32
+  %gs_7 = scalar.logisticf<afn> %gn_7 : f32
+  %rn_7 = scalar.mulf %fo_7, %inv_l : f32
+  %rr_7 = scalar.mulf %rn_7, %gs_7 : f32
+  view.store %rr_7, %out_view[%q_tok, %qh, %d_7] : f32, view<[%tokens]x8x256xf32>
+  kernel.return
+}
