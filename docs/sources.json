@@ -1,0 +1,83 @@
+{
+  "sources": [
+    {
+      "repository": "https://huggingface.co/vllm-sr/d3-nano-GGUF",
+      "revision": "56a4b83f62b792430b36cfb3a02d47fe328068de",
+      "sha256": {
+        "README.md": "e3dd09404ab31f0b1daf0764a6f8376167cf61fd1fa6b3ffa6b2079bc0d4ee4d",
+        "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+        "NOTICE": "300b6105c41a1843653e40be644c3d54e06288b25199373e04143530cc3db366",
+        "provenance.json": "41c7cc6137e81a2dd6dace3ea5e01df09d8bd642fb844060cdb168e08acd7612",
+        "d3-nano-Q8_0.gguf": "fd4fac76e7b139d4afc4806f18df23a9fe585a03e02df77e671cd1840846d61b",
+        "mmproj-d3-nano-F16.gguf": "e216b720fa749f3c5d6208779bb6be18dbfef3f1887c9e7f3a6b98b7350fb58e"
+      }
+    },
+    {
+      "repository": "https://huggingface.co/vllm-sr/d3-nano",
+      "revision": "8198c9f763b046605b2f4827b4999971fa2c92c4",
+      "sha256": {
+        "config.json": "9caa6ab8956c859c3852328dda6322893a18b30826d3916db91d938d6c74ac4f",
+        "preprocessor_config.json": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516",
+        "d3_format.py": "3badfbc70561bb3f5b8ec16a11d2c455b96ddb32caace0a8a54ca102eae1f3fa",
+        "d3_runtime.py": "adf7f7aa085674b5682e492d8b2e3cc4f11c67b0d153515c742e907e9b550917",
+        "modeling_d3.py": "f8f8db23ff58f1a990ffa24977d744a50e1b4446d02a64c22070967705b6dbef",
+        "tokenizer.json": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42",
+        "decision_config.json": "9175a0f42d5886def9c8429fdf8b0be58a3c97d106b94520e2ac38fe326302bf",
+        "README.md": "e741b12755a91c7a002cefe2c29355869c47c5dd9b7891cbef3e711d3f006e1c"
+      }
+    },
+    {
+      "repository": "https://huggingface.co/aegisofpaean/Cloudflare_clef-flash-GGUF-loom",
+      "revision": "bf1ecfce91dda5f6bfa67edfeee90e7f1e1cf9c8",
+      "sha256": {
+        "README.md": "7cde6383046684314a76e78540afb20c7b7f0c0bc795f1236a7a47500407087c",
+        "program/clef_gpu.loom": "84168c43c66fe0adb2e12176b8717fb574ade14aca7bb91db8031641209d29a6"
+      }
+    },
+    {
+      "repository": "https://huggingface.co/loom-fun/unsloth-Qwen3.5-2B-loom",
+      "revision": "9224b42d0321ede861d8a292965b8843ae726f3b",
+      "sha256": {
+        "README.md": "432cf886d8eafd6ef07e93d03dbc84c36b0dd96f43ac66717da15ee5449faf9e",
+        "program/llm.loom": "08d9bd21632757fe6dbd4be8daccd74a028d36fe5e1a545c1d431774c2dc5fd1",
+        "program/vision_encoder.loom": "f5a251c2943ce907adb39450bf50496b2d80264142cf1618946c71a2c9479ac3"
+      }
+    },
+    {
+      "repository": "https://github.com/ROCm/hrx-system",
+      "revision": "e2c41a720363911c04606ce0f4417e2d55630352",
+      "sha256": {
+        "loom/src/loom/service/finite/decision/protocol.c": "d7822b09f3c1834208d4f0e4e7f1852365bdea682ecee0a2dee018aa3e2e5729",
+        "loom/src/loom/service/finite/decision/protocol.h": "2a4b93e94ff3d53c55a39da2cccdba58b2626cf214261442eb1315c9e7627496",
+        "loom/src/loom/serve/service/finite/decision/README.md": "378c9e5bd065a94cb0c59a0b5620b7216a3e10928bce330b125286cf00942249"
+      }
+    },
+    {
+      "repository": "https://github.com/ggml-org/llama.cpp",
+      "revision": "96585a55b40f7262bffabb0093e13ed3de24f4e7",
+      "sha256": {
+        "conversion/vllm_d3.py": "933e1af99f494655433ad5d7ae8df4f77e77e0362ce3759341adb107761fcc94",
+        "conversion/pplx_decider.py": "5f70ed71685c2017181da25647ac2438954a7af4def7eb3923bdac8a405b795f",
+        "src/models/qwen35.cpp": "dcef6f7dfdcf44d4aea5f3581764e7bd883327470ce5eb9fc76da888518cedcd",
+        "tools/server/server-decision.cpp": "1c479e2143b1996e3a3bf0a3c0129c88d560251ecb3e855c8c6ff2f5cc77673a",
+        "tools/mtmd/mtmd.cpp": "b6549f9436fa329ba2a921456088c6c4fe9a50073f185fa1123dc6bad8241b9f",
+        "tools/mtmd/mtmd-image.cpp": "9099935b2af5eb884f4cd9c12b5732b1f9ca207cf5de1427daf37f6c7908f28f",
+        "tools/mtmd/models/qwen3vl.cpp": "9fc2dcd4ce78561654e298a95ee0c23a2cba46b07055e1b8147daab739df98f3"
+      }
+    }
+  ],
+  "linux_wheel": {
+    "hrx_loom-0.3.0-py3-none-manylinux_2_39_x86_64.whl": "6252bb0df262351175bdb2c4aaca22ffa63d80d791659aa4d2fa5c92a0af426f"
+  },
+  "baseline": {
+    "package": "llama.cpp-gfx1151 b13741-1",
+    "build": "13741 (2a1d7c7)",
+    "sha256": {
+      "llama-server": "7fe7a5016e2c52d9db3200227e6ae9a20ade5f58c8c90d6648e0cde0045ea9f4",
+      "libllama.so": "8429e2269d25008ede91e036eb22fc70f1a0f2094988c3a5b9019bcda6f1a88d",
+      "libllama-server-impl.so": "7063a0a16f61c7ae12347316568e183b58ea03e0098d041e43638baf9e30c526",
+      "libmtmd.so": "a2ed37681c3a0ba0c06205a52a1ce8d5eef32c203be9f991be3a479113fd29a0",
+      "libggml-hip.so": "52f43faff723cf56f40a9223f5e2558a62c96395d480028199b3369f9751a3c7"
+    }
+  }
+}
